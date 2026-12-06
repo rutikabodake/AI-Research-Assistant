@@ -1,0 +1,51 @@
+
+# 📚 AI Research Assistant
+
+An AI-powered research assistant that helps users understand academic research papers using Artificial Intelligence.
+
+## Features
+- Upload multiple PDF research papers
+- Extract text from PDF documents
+- Ask questions about research papers
+- Generate AI-powered answers with page references
+- Summarize research papers
+- Download research summaries
+
+## Technologies Used
+- Python
+- Streamlit
+- Ollama
+- Qwen 2.5 (1.5B)
+- PyPDF
+- Scikit-learn
+- TF-IDF and Cosine Similarity
+
+## How It Works
+1. Upload research papers in PDF format.
+2. The application extracts text from the documents.
+3. TF-IDF and cosine similarity identify relevant sections.
+4. The Qwen AI model generates answers.
+5. Users can generate and download summaries.
+
+## Run Locally
+
+Install the required libraries:
+
+```bash
+pip install streamlit ollama pypdf scikit-learn
+```
+
+Make sure Ollama is installed and download the model:
+
+```bash
+ollama pull qwen2.5:1.5b
+```
+
+Run the application:
+
+```bash
+streamlit run app.py
+```
+
+## Developer
+Created as an MSc Data Science portfolio project.
