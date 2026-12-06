@@ -1,7 +1,7 @@
 
 import streamlit as st
-import ollama
 import io
+from groq import Groq
 from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -14,6 +14,7 @@ st.set_page_config(
 
 st.title("📚 AI Research Assistant")
 st.write("Upload research papers and ask questions using AI.")
+
 
 @st.cache_data
 def process_pdfs(files):
@@ -45,7 +46,6 @@ files = st.file_uploader(
 )
 
 if files:
-
     file_data = [(f.name, f.getvalue()) for f in files]
     chunks = process_pdfs(file_data)
 
@@ -79,12 +79,9 @@ if files:
     question = st.text_input("Enter your question:")
 
     if st.button("Get AI Answer", disabled=not question.strip()):
-
         with st.spinner("AI is thinking..."):
-
             q_vector = vectorizer.transform([question])
             scores = cosine_similarity(q_vector, vectors)[0]
-
             top = scores.argsort()[-2:][::-1]
 
             context = "\n".join(
@@ -98,22 +95,33 @@ if files:
 
             else:
                 try:
-                    response = ollama.chat(
-                        model="qwen2.5:1.5b",
-                        messages=[{
-                            "role": "user",
-                            "content": (
-                                "Answer briefly using only the research paper content. "
-                                "Mention the file name and page number. "
-                                "If unavailable, say so.\n\n"
-                                + context + "\n\nQuestion: " + question
-                            )
-                        }],
-                        options={"num_predict": 250}
+                    client = Groq(
+                        api_key=st.secrets["GROQ_API_KEY"]
+                    )
+
+                    response = client.chat.completions.create(
+                        model="llama-3.3-70b-versatile",
+                        messages=[
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Answer using only the research paper content. "
+                                    "Mention the file name and page number. "
+                                    "If the answer is unavailable, say so."
+                                )
+                            },
+                            {
+                                "role": "user",
+                                "content": (
+                                    context + "\n\nQuestion: " + question
+                                )
+                            }
+                        ],
+                        max_completion_tokens=400
                     )
 
                     st.subheader("💡 AI Answer")
-                    st.write(response["message"]["content"])
+                    st.write(response.choices[0].message.content)
 
                 except Exception as e:
                     st.error(f"AI Error: {e}")
@@ -122,25 +130,29 @@ if files:
     st.subheader("📝 Research Summary")
 
     if st.button("Generate Summary"):
-
         with st.spinner("Creating summary..."):
-
             text = "\n".join(documents)[:6000]
 
             try:
-                response = ollama.chat(
-                    model="qwen2.5:1.5b",
-                    messages=[{
-                        "role": "user",
-                        "content": (
-                            "Summarize the objective, methodology, findings "
-                            "and conclusion in simple English:\n\n" + text
-                        )
-                    }],
-                    options={"num_predict": 400}
+                client = Groq(
+                    api_key=st.secrets["GROQ_API_KEY"]
                 )
 
-                summary = response["message"]["content"]
+                response = client.chat.completions.create(
+                    model="llama-3.3-70b-versatile",
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": (
+                                "Summarize the objective, methodology, findings "
+                                "and conclusion in simple English:\n\n" + text
+                            )
+                        }
+                    ],
+                    max_completion_tokens=500
+                )
+
+                summary = response.choices[0].message.content
 
                 st.write(summary)
 
@@ -155,4 +167,4 @@ if files:
                 st.error(f"Summary Error: {e}")
 
 else:
-    st.info("Upload one or more PDF research papers to begin.")
+    st.info("Upload one or more research papers to begin.")
