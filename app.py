@@ -1,10 +1,12 @@
 
-import streamlit as st
 import io
+import streamlit as st
 from groq import Groq
 from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+
+# ---------------- PAGE SETTINGS ----------------
 
 st.set_page_config(
     page_title="AI Research Assistant",
@@ -13,8 +15,12 @@ st.set_page_config(
 )
 
 st.title("📚 AI Research Assistant")
-st.write("Upload research papers and ask questions using AI.")
+st.write("Upload research papers or resumes and ask questions using AI.")
 
+MODEL_NAME = "openai/gpt-oss-20b"
+
+
+# ---------------- PDF PROCESSING ----------------
 
 @st.cache_data
 def process_pdfs(files):
@@ -23,11 +29,11 @@ def process_pdfs(files):
     for file_name, file_bytes in files:
         reader = PdfReader(io.BytesIO(file_bytes))
 
-        for page_no, page in enumerate(reader.pages, 1):
-            text = page.extract_text() or ""
+        for page_no, page in enumerate(reader.pages, start=1):
+            page_text = page.extract_text() or ""
 
-            for i in range(0, len(text), 1200):
-                part = text[i:i + 1200]
+            for start in range(0, len(page_text), 1200):
+                part = page_text[start:start + 1200]
 
                 if part.strip():
                     chunks.append({
@@ -39,132 +45,189 @@ def process_pdfs(files):
     return chunks
 
 
-files = st.file_uploader(
-    "Upload research papers",
+# ---------------- GROQ AI FUNCTION ----------------
+
+def get_ai_response(prompt):
+    if "GROQ_API_KEY" not in st.secrets:
+        st.error("Groq API key is missing. Please add it in Streamlit Secrets.")
+        return None
+
+    client = Groq(api_key=st.secrets["GROQ_API_KEY"])
+
+    response = client.chat.completions.create(
+        model=MODEL_NAME,
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are a helpful AI research assistant. "
+                    "Answer clearly using only the supplied document content. "
+                    "Do not invent facts. If the answer is not in the documents, "
+                    "say that it was not found. Mention the source file and page "
+                    "number whenever possible."
+                )
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        max_completion_tokens=700
+    )
+
+    return response.choices[0].message.content
+
+
+# ---------------- PDF UPLOAD ----------------
+
+uploaded_files = st.file_uploader(
+    "Upload PDF research papers or resumes",
     type=["pdf"],
     accept_multiple_files=True
 )
 
-if files:
-    file_data = [(f.name, f.getvalue()) for f in files]
-    chunks = process_pdfs(file_data)
+if uploaded_files:
+
+    file_data = [
+        (file.name, file.getvalue())
+        for file in uploaded_files
+    ]
+
+    with st.spinner("Reading your PDF files..."):
+        chunks = process_pdfs(file_data)
 
     if not chunks:
-        st.error("No readable text found in PDFs.")
+        st.error(
+            "No readable text found. Your PDF may contain scanned images."
+        )
         st.stop()
 
-    st.success(f"{len(files)} PDF(s) uploaded successfully!")
-
-    documents = [c["text"] for c in chunks]
-
-    st.subheader("📖 Research Paper Preview")
-
-    st.text_area(
-        "Extracted text",
-        "\n".join(documents),
-        height=200
+    st.success(
+        f"Successfully extracted text from {len(uploaded_files)} PDF file(s)!"
     )
 
-    try:
-        vectorizer = TfidfVectorizer(stop_words="english")
-        vectors = vectorizer.fit_transform(documents)
+    documents = [chunk["text"] for chunk in chunks]
 
-    except ValueError:
-        st.error("Not enough readable text to search.")
-        st.stop()
+    # ---------------- DOCUMENT PREVIEW ----------------
+
+    st.subheader("📖 Document Preview")
+
+    st.text_area(
+        "Extracted PDF text",
+        "\n".join(documents),
+        height=250
+    )
+
+    # ---------------- SEARCH ----------------
 
     st.divider()
     st.subheader("🤖 Ask Your Research Assistant")
 
-    question = st.text_input("Enter your question:")
+    question = st.text_input(
+        "Enter your question:",
+        placeholder="Example: What does this person study?"
+    )
 
     if st.button("Get AI Answer", disabled=not question.strip()):
-        with st.spinner("AI is thinking..."):
-            q_vector = vectorizer.transform([question])
-            scores = cosine_similarity(q_vector, vectors)[0]
-            top = scores.argsort()[-2:][::-1]
 
-            context = "\n".join(
-                f"File: {chunks[i]['file']}, Page: {chunks[i]['page']}\n"
-                f"{chunks[i]['text']}"
-                for i in top if scores[i] > 0
-            )
+        with st.spinner("Searching documents and generating your answer..."):
 
-            if not context:
-                st.warning("No relevant information found in the papers.")
+            try:
+                vectorizer = TfidfVectorizer(stop_words="english")
+                vectors = vectorizer.fit_transform(documents)
 
-            else:
-                try:
-                    client = Groq(
-                        api_key=st.secrets["GROQ_API_KEY"]
+                question_vector = vectorizer.transform([question])
+
+                scores = cosine_similarity(
+                    question_vector,
+                    vectors
+                )[0]
+
+                # Always provide the best available chunks.
+                # This avoids rejecting questions just because
+                # their wording differs from the document.
+                top_indices = scores.argsort()[-4:][::-1]
+
+                context_parts = []
+
+                for index in top_indices:
+                    chunk = chunks[index]
+
+                    context_parts.append(
+                        f"Source file: {chunk['file']}\n"
+                        f"Page: {chunk['page']}\n"
+                        f"Content: {chunk['text']}"
                     )
 
-                    response = client.chat.completions.create(
-                        model="llama-3.3-70b-versatile",
-                        messages=[
-                            {
-                                "role": "system",
-                                "content": (
-                                    "Answer using only the research paper content. "
-                                    "Mention the file name and page number. "
-                                    "If the answer is unavailable, say so."
-                                )
-                            },
-                            {
-                                "role": "user",
-                                "content": (
-                                    context + "\n\nQuestion: " + question
-                                )
-                            }
-                        ],
-                        max_completion_tokens=400
-                    )
+                context = "\n\n".join(context_parts)
 
+            except ValueError:
+                context = "\n\n".join(
+                    f"File: {chunk['file']}, "
+                    f"Page: {chunk['page']}\n{chunk['text']}"
+                    for chunk in chunks[:4]
+                )
+
+            try:
+                answer = get_ai_response(
+                    "Use the following document sections to answer "
+                    "the question. The question may use different wording "
+                    "from the document. Read the meaning carefully.\n\n"
+                    f"DOCUMENT CONTENT:\n{context}\n\n"
+                    f"QUESTION: {question}"
+                )
+
+                if answer:
                     st.subheader("💡 AI Answer")
-                    st.write(response.choices[0].message.content)
+                    st.write(answer)
 
-                except Exception as e:
-                    st.error(f"AI Error: {e}")
+            except Exception as error:
+                st.error(f"AI Error: {error}")
+
+    # ---------------- SUMMARY ----------------
 
     st.divider()
     st.subheader("📝 Research Summary")
 
     if st.button("Generate Summary"):
-        with st.spinner("Creating summary..."):
-            text = "\n".join(documents)[:6000]
+
+        with st.spinner("Creating your summary..."):
+
+            full_text = "\n\n".join(documents)[:12000]
 
             try:
-                client = Groq(
-                    api_key=st.secrets["GROQ_API_KEY"]
+                summary = get_ai_response(
+                    "Summarize the following document in simple English. "
+                    "Organize the summary into these sections where relevant: "
+                    "Objective, Education or Background, Methodology, "
+                    "Important Findings, and Conclusion. "
+                    "Only include information actually present in the document.\n\n"
+                    + full_text
                 )
 
-                response = client.chat.completions.create(
-                    model="llama-3.3-70b-versatile",
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": (
-                                "Summarize the objective, methodology, findings "
-                                "and conclusion in simple English:\n\n" + text
-                            )
-                        }
-                    ],
-                    max_completion_tokens=500
-                )
+                if summary:
+                    st.write(summary)
 
-                summary = response.choices[0].message.content
+                    st.download_button(
+                        "Download Summary",
+                        data=summary,
+                        file_name="research_summary.txt",
+                        mime="text/plain"
+                    )
 
-                st.write(summary)
-
-                st.download_button(
-                    "Download Summary",
-                    data=summary,
-                    file_name="research_summary.txt",
-                    mime="text/plain"
-                )
-
-            except Exception as e:
-                st.error(f"Summary Error: {e}")
+            except Exception as error:
+                st.error(f"Summary Error: {error}")
 
 else:
-    st.info("Upload one or more research papers to begin.")
+    st.info("Upload one or more PDF files to get started.")
+
+    st.markdown(
+        """
+        ### Features
+        - 📄 Upload multiple PDF documents
+        - 🔍 Search document content
+        - 🤖 Ask questions using AI
+        - 📝 Generate document summaries
+        - 📥 Download summaries
+        """
+    )
